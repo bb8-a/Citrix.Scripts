@@ -35,16 +35,18 @@
         System.Management.Automation.PSCustomObject
         One object per user profile, with these properties:
 
-        ComputerName  Text      Name of the computer, as you entered it.
-        UserName      Text      Name of the profile folder. It can differ from the account name, for example jsmith.DOMAIN.
-        SizeInGB      Number    Total size of the readable files, rounded to 2 decimals. Empty when nothing in the folder could be read.
-        LastUpdated   DateTime  When Windows last recorded the profile as used.
-        LocalPath     Text      Path of the profile folder on the computer.
-        SID           Text      Security identifier of the profile owner.
-        Loaded        Boolean   True when the profile is in use.
+        ComputerName     Text      Name of the computer, as you entered it.
+        UserName         Text      Name of the profile folder. It can differ from the account name, for example jsmith.DOMAIN.
+        SizeInGB         Number    Total size of the readable files, rounded to 2 decimals. Empty when nothing in the folder could be read.
+        RoamingSizeInGB  Number    Size without the folders that do not roam by default: AppData\Local, AppData\LocalLow, $Recycle.Bin, OneDrive and Work Folders. Close to the size in the Windows User Profiles dialog.
+        LastUpdated      DateTime  When Windows last recorded the profile as used.
+        LocalPath        Text      Path of the profile folder on the computer.
+        SID              Text      Security identifier of the profile owner.
+        Loaded           Boolean   True when the profile is in use.
 
     .NOTES
         Licensed under the MIT License; see the LICENSE file in the repository root.
+        RoamingSizeInGB uses the default Windows exclusion list, so it can differ from the dialog when a policy or the user's registry changes that list.
         LastUpdated comes from Windows and background processes can refresh it, so check it before using it to decide what to remove.
 
     .LINK
@@ -67,6 +69,8 @@
         try
         {
             $localName = @($env:COMPUTERNAME, 'localhost', '.')
+            # Folders Windows leaves out of roaming profiles by default
+            $nonRoamingPattern = '^[\\/](AppData[\\/]Local|AppData[\\/]LocalLow|\$Recycle\.Bin|OneDrive|Work Folders)[\\/]'
         }
         catch
         {
@@ -101,24 +105,39 @@
                     {
                         $localPath = $userProfile.LocalPath
                         $size = $null
+                        $roamingSize = $null
                         if (-not [string]::IsNullOrEmpty($localPath))
                         {
                             $PSCmdlet.WriteVerbose("$([DateTime]::Now.ToString('yyyy-MM-dd hh:mm:ss tt zzz')),$cmdName,Information,Calculating the size of $localPath on $computer.")
                             $folder = if ($isLocal) {$localPath} else {"\\$computer\$($localPath -replace '^([A-Za-z]):', '$1$')"}
                             # Some profile folders always deny access, so count the unreadable items instead of failing
                             $readErrors = $null
-                            $files = Get-ChildItem -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable 'readErrors' | Where-Object -FilterScript {-not $_.PSIsContainer} | Measure-Object -Property Length -Sum
-                            $PSCmdlet.WriteVerbose("$([DateTime]::Now.ToString('yyyy-MM-dd hh:mm:ss tt zzz')),$cmdName,Information,Read $([int]$files.Count) files in $localPath on $computer, $(@($readErrors).Count) items could not be read.")
-                            # The size stays empty when nothing was readable, so it can't be mistaken for an empty profile
-                            if ($files.Count -gt 0 -or @($readErrors).Count -eq 0)
+                            # Compare against the resolved path, because it can be written differently from LocalPath
+                            $rootLength = ([string](Get-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue).FullName).TrimEnd('\').Length
+                            $fileCount = 0
+                            $totalBytes = [long]0
+                            $roamingBytes = [long]0
+                            Get-ChildItem -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable 'readErrors' | Where-Object -FilterScript {-not $_.PSIsContainer} | ForEach-Object -Process {
+                                $fileCount++
+                                $totalBytes += $_.Length
+                                if ($_.FullName.Substring($rootLength) -notmatch $nonRoamingPattern)
+                                {
+                                    $roamingBytes += $_.Length
+                                }
+                            }
+                            $PSCmdlet.WriteVerbose("$([DateTime]::Now.ToString('yyyy-MM-dd hh:mm:ss tt zzz')),$cmdName,Information,Read $fileCount files in $localPath on $computer, $(@($readErrors).Count) items could not be read.")
+                            # The sizes stay empty when nothing was readable, so they can't be mistaken for an empty profile
+                            if ($fileCount -gt 0 -or @($readErrors).Count -eq 0)
                             {
-                                $size = [Math]::Round($files.Sum / 1GB, 2)
+                                $size = [Math]::Round($totalBytes / 1GB, 2)
+                                $roamingSize = [Math]::Round($roamingBytes / 1GB, 2)
                             }
                         }
                         $PSCmdlet.WriteObject([pscustomobject]@{
                             ComputerName = $computer
                             UserName = if ([string]::IsNullOrEmpty($localPath)) {$null} else {Split-Path -Path $localPath -Leaf}
                             SizeInGB = $size
+                            RoamingSizeInGB = $roamingSize
                             LastUpdated  = $userProfile.LastUseTime
                             LocalPath = $localPath
                             SID = $userProfile.SID
