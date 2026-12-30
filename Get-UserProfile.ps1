@@ -33,17 +33,7 @@
 
     .OUTPUTS
         System.Management.Automation.PSCustomObject
-        One object per user profile, with these properties:
-
-        ComputerName     Text      Name of the computer, as you entered it.
-        UserName         Text      Name of the profile folder. It can differ from the account name, for example jsmith.DOMAIN.
-        SizeInGB         Number    Total size of the readable files, rounded to 2 decimals. Empty when nothing in the folder could be read.
-        RoamingSizeInGB  Number    Size without the folders that do not roam by default: AppData\Local, AppData\LocalLow, $Recycle.Bin, OneDrive and Work Folders. Close to the size in the Windows User Profiles dialog.
-        LastUpdated      DateTime  When Windows last recorded the profile as used.
-        LocalPath        Text      Path of the profile folder on the computer.
-        SID              Text      Security identifier of the profile owner.
-        Loaded           Boolean   True when the profile is in use.
-
+    
     .NOTES
         Licensed under the MIT License; see the LICENSE file in the repository root.
         RoamingSizeInGB uses the default Windows exclusion list, so it can differ from the dialog when a policy or the user's registry changes that list.
